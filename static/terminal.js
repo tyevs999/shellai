@@ -11,6 +11,17 @@
   }
   window.shellaiSessionId = sessionId;
 
+  // ── Auth token (set as cookie by the server on GET /) ───────────────────
+  function getToken() {
+    const match = document.cookie.match(/(?:^|;\s*)shellai_token=([^;]+)/);
+    return match ? match[1] : '';
+  }
+
+  function wsUrl(path) {
+    const token = getToken();
+    return `ws://${location.host}${path}${token ? '?token=' + encodeURIComponent(token) : ''}`;
+  }
+
   // ── xterm init ──────────────────────────────────────────────────────────
   const term = new Terminal({
     cursorBlink: true,
@@ -63,7 +74,7 @@
 
   function connect() {
     setStatus('connecting…');
-    ws = new WebSocket(`ws://${location.host}/ws/terminal/${sessionId}`);
+    ws = new WebSocket(wsUrl(`/ws/terminal/${sessionId}`));
     window.termWs = ws;
 
     ws.onopen = () => {

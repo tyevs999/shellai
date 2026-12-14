@@ -17,12 +17,23 @@
   let currentBubble = null;  // the <div> being streamed into
   let busy = false;
 
+  // ── Auth token ────────────────────────────────────────────────────────────
+  function getToken() {
+    const match = document.cookie.match(/(?:^|;\s*)shellai_token=([^;]+)/);
+    return match ? match[1] : '';
+  }
+
+  function wsUrl(path) {
+    const token = getToken();
+    return `ws://${location.host}${path}${token ? '?token=' + encodeURIComponent(token) : ''}`;
+  }
+
   // ── WebSocket ─────────────────────────────────────────────────────────────
   function connectChat() {
     const sid = sessionId();
     if (!sid) { setTimeout(connectChat, 100); return; }
 
-    chatWs = new WebSocket(`ws://${location.host}/ws/chat/${sid}`);
+    chatWs = new WebSocket(wsUrl(`/ws/chat/${sid}`));
 
     chatWs.onopen = () => {
       console.log('Chat WS connected');
@@ -39,10 +50,8 @@
       } else if (event.type === 'run_command') {
         ensureAssistantBubble();
         appendRunBadge(currentBubble, event.command);
-        // Also send command to terminal via its WS
-        if (window.termWs && window.termWs.readyState === WebSocket.OPEN) {
-          window.termWs.send(event.command + '\n');
-        }
+        // The server writes the command to the pty directly.
+        // We must NOT also send it via the terminal WS — that would run it twice.
 
       } else if (event.type === 'done') {
         currentBubble = null;

@@ -33,17 +33,26 @@ fi
 
 PROVIDER="${SHELLAI_PROVIDER:-groq}"
 MODEL="${SHELLAI_MODEL:-llama3-8b-8192}"
+DEV="${SHELLAI_DEV:-}"
 
 echo ""
 echo "  ⚡ shellai"
 echo "  Provider : $PROVIDER"
 echo "  Model    : $MODEL"
 echo "  URL      : http://127.0.0.1:7777"
+if [ -n "$DEV" ]; then
+  echo "  Mode     : development (--reload on)"
+fi
 echo ""
 
 # ── Launch ──────────────────────────────────────────────────────────────────
+RELOAD_FLAG=""
+if [ -n "$DEV" ]; then
+  RELOAD_FLAG="--reload"
+fi
+
 exec uvicorn main:app \
   --host 127.0.0.1 \
   --port 7777 \
-  --reload \
+  $RELOAD_FLAG \
   --log-level info

@@ -58,16 +58,22 @@ class PtyManager:
     # ------------------------------------------------------------------
 
     def get_or_create(self, session_id: str) -> ptyprocess.PtyProcess:
-        """Return existing pty for session_id, or spawn a new one."""
+        """Return existing live pty for session_id, or spawn a new one.
+
+        If the existing pty has exited (shell quit), it is replaced.
+        """
         with self._lock:
-            if session_id not in self._sessions:
-                proc = ptyprocess.PtyProcess.spawn(
-                    [_SHELL],
-                    dimensions=(24, 80),
-                    env={**os.environ, "TERM": "xterm-256color"},
-                )
-                self._sessions[session_id] = _Session(proc)
-            return self._sessions[session_id].proc
+            existing = self._sessions.get(session_id)
+            if existing is not None and existing.proc.isalive():
+                return existing.proc
+            # Dead or missing — spawn fresh
+            proc = ptyprocess.PtyProcess.spawn(
+                [_SHELL],
+                dimensions=(24, 80),
+                env={**os.environ, "TERM": "xterm-256color"},
+            )
+            self._sessions[session_id] = _Session(proc)
+            return proc
 
     def kill(self, session_id: str) -> None:
         """Terminate the pty for session_id."""

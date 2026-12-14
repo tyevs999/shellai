@@ -10,10 +10,10 @@ from typing import Iterator, TYPE_CHECKING
 if TYPE_CHECKING:
     from session_bridge import SessionBridge
 
-# Matches <run>any command here</run> (non-greedy, single line)
+# Matches <run>any command here</run> (non-greedy)
 _RUN_RE = re.compile(r"<run>(.*?)</run>", re.DOTALL)
 
-_SYSTEM_PROMPT = """\
+_DEFAULT_SYSTEM_PROMPT = """\
 You are a helpful AI assistant with access to the user's terminal.
 Recent terminal output will be provided as context before each message.
 
@@ -49,6 +49,8 @@ class AiHandler:
         self._model = model
         self._session_id = session_id
         self._bridge = session_bridge
+        # Build provider without a system prompt — we inject it per-message
+        # so both Groq and Gemini see the same prompt, and session overrides work.
         self._provider = self._build_provider()
 
     # ------------------------------------------------------------------
@@ -68,6 +70,9 @@ class AiHandler:
             self._session_id, self._provider_name, self._model
         )
 
+        # Single source of truth for system prompt: session wins, else default.
+        system_prompt = session["system_prompt"] or _DEFAULT_SYSTEM_PROMPT
+
         # Build the user content: inject terminal context if available
         if terminal_context.strip():
             content = _CONTEXT_TEMPLATE.format(
@@ -77,17 +82,15 @@ class AiHandler:
         else:
             content = user_message
 
-        # Build message history
-        messages: list[dict[str, str]] = []
-        if session["system_prompt"]:
-            messages.append({"role": "system", "content": session["system_prompt"]})
-        else:
-            messages.append({"role": "system", "content": _SYSTEM_PROMPT})
+        # Build message history with system prompt at position 0.
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": system_prompt}
+        ]
         messages.extend(session["messages"])
         messages.append({"role": "user", "content": content})
 
-        # Persist user turn (store original message, not context-expanded)
-        from cloudai.session import append_message, save_session
+        # Persist user turn (store original message, not context-expanded).
+        from cloudai.session import append_message
         append_message(session, "user", user_message)
 
         # Stream and parse
@@ -103,15 +106,13 @@ class AiHandler:
                 run_match = _RUN_RE.search(buffer)
                 if not run_match:
                     break
-                # Yield text before the tag
                 pre = buffer[: run_match.start()]
                 if pre:
                     yield {"type": "text", "chunk": pre}
-                # Yield the run command
                 yield {"type": "run_command", "command": run_match.group(1).strip()}
                 buffer = buffer[run_match.end():]
 
-            # Yield safe text (everything except a possible incomplete opening tag)
+            # Yield safe text (hold back anything that could be a partial tag)
             safe_end = _safe_flush_index(buffer)
             if safe_end > 0:
                 yield {"type": "text", "chunk": buffer[:safe_end]}
@@ -119,13 +120,12 @@ class AiHandler:
 
         # Flush remaining buffer
         if buffer:
-            # Handle any remaining complete <run> tags
             for event in _parse_remaining(buffer):
                 yield event
 
-        # Persist assistant response
+        # Persist assistant response via bridge so the correct base path is used.
         append_message(session, "assistant", full_response)
-        save_session(session)
+        self._bridge.save(self._session_id, session)
 
     # ------------------------------------------------------------------
     # Private
@@ -133,10 +133,11 @@ class AiHandler:
 
     def _build_provider(self):
         from cloudai.providers import get_provider
+        # No system_prompt here — injected per-message so both providers see it.
         return get_provider(
             self._provider_name,
             model=self._model,
-            system_prompt=_SYSTEM_PROMPT,
+            system_prompt="",
         )
 
 
@@ -149,16 +150,12 @@ def _safe_flush_index(text: str) -> int:
     """Return the index up to which it is safe to flush (no partial <run> tag).
 
     If a complete <run>...</run> exists in the text we can flush everything.
-    Otherwise hold back from the last '<' that could start an opening tag.
+    Otherwise hold back from the last '<run' that could be an incomplete tag.
     """
-    # If there are complete tags, everything is safe to flush
     if _RUN_RE.search(text):
         return len(text)
-    # Find the last '<' that might be the start of an incomplete opening tag
     idx = text.rfind("<run")
     if idx == -1:
-        # No opening tag fragment at all — check for a bare '<' near the end
-        # that could be the start of '<run'
         bare = text.rfind("<")
         if bare == -1 or bare < len(text) - 4:
             return len(text)
