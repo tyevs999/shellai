@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shellai"
+version = "0.1.0"
+description = "Local AI-powered web terminal"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.111",
+    "uvicorn[standard]>=0.29",
+    "websockets>=12.0",
+    "ptyprocess>=0.7",
+    "cloudai",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["shellai*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
